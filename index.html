@@ -6483,6 +6483,7 @@ function renderOTs(){
     const esOC=o.estado==='Entregado s/OC';
     const listo=o.estado==='Listo';
     const enProceso=o.estado==='En proceso';
+    const ps=(typeof payState==='function')?payState(o):{k:'pend',t:''};
     const rowBorder=venc?'border-left:3px solid var(--red)':esOC?'border-left:3px solid var(--amber)':entregado?'border-left:3px solid var(--green)':listo?'border-left:3px solid var(--teal)':enProceso?'border-left:3px solid var(--accent)':'border-left:3px solid var(--border)';
     const rowBg=esOC?'background:var(--amber-light)':entregado?'background:var(--green-light)':'';
     const opacity=entregado?'opacity:.75':'';
@@ -6504,7 +6505,7 @@ function renderOTs(){
         <span class="status ${venc?'s-vencido':statusClass(o.estado)}" style="font-size:10px">${venc?'⚠️ Vencido':statusLabel(o.estado)}</span>
         ${badgeDocOTHtml(o,true)}
         ${mecNombres?`<span style="font-size:10px;color:var(--text3)">👷 ${mecNombres.split(',')[0]}${o.mecanicos?.length>1?'+'+( o.mecanicos.length-1)+'':''}</span>`:''}
-        <span style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:700;min-width:80px;text-align:right;color:var(--green)">${fmt(o.total)}</span>
+        <span class="ot-amt pay-${/^Entregado/.test(o.estado||'')?ps.k:'wip'}" title="${/^Entregado/.test(o.estado||'')?(ps.t||''):'Aún no entregada'}" style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:700;min-width:80px;text-align:right">${fmt(o.total)}</span>
         <div style="display:flex;gap:4px" onclick="event.stopPropagation()">
           <button class="btn btn-xs" onclick="imprimirOT('${o.folio}')" title="Imprimir PDF">🖨</button>
           <button class="btn btn-xs" onclick="imprimirHojaTrabajo('${o.folio}')" title="Hoja de trabajo (sin precios)">👷</button>
@@ -6568,7 +6569,7 @@ function renderOTs(){
           ${badgeDocOTHtml(o)}
         </div>
         <div style="text-align:right;flex-shrink:0">
-          <div style="font-weight:700;font-size:18px;font-family:'JetBrains Mono',monospace;color:${entregado?'var(--green)':'var(--green)'}">${fmt(o.total)}</div>
+          <div class="ot-amt pay-${/^Entregado/.test(o.estado||'')?ps.k:'wip'}" title="${/^Entregado/.test(o.estado||'')?(ps.t||''):'Aún no entregada'}" style="font-weight:700;font-size:18px;font-family:'JetBrains Mono',monospace">${fmt(o.total)}</div>
           <div style="font-size:10px;color:var(--text2)">${o.fechaIn||o.creado?.slice(0,10)||''}</div>
         </div>
       </div>
@@ -8389,7 +8390,7 @@ function confirmarAbono(){
   cr.abonos.push({monto,fecha:$('ab-fecha').value,obs:$('ab-obs').value.trim(),creado:new Date().toISOString()});
   cr.saldo=Math.max(0,cr.saldo-monto);
   cr.estado=estadoCredito(cr);
-  save();cerrarAbono();renderCreditos();updateBadges();renderDashboard();
+  save();cerrarAbono();renderCreditos();updateBadges();renderDashboard();try{if(typeof renderOTs==='function')renderOTs();}catch(e){}
   toast(cr.saldo===0?`✓ Deuda de ${cr.clienteNombre} saldada completamente`:`Abono de ${fmt(monto)} registrado — saldo: ${fmt(cr.saldo)}`);
 }
 function eliminarCredito(id){
@@ -8398,7 +8399,7 @@ function eliminarCredito(id){
   const msg=`⚠️ ¿Eliminar este ${tipo}?\n\nCliente: ${cr.clienteNombre}\nDescripción: ${cr.desc||'—'}\nSaldo: $${cr.saldo.toLocaleString('es-CL')}\n\nEsta acción no se puede deshacer.`;
   if(!confirm(msg))return;
   DB.creditos=DB.creditos.filter(c=>c.id!==id);
-  save();renderCreditos();updateBadges();
+  save();renderCreditos();updateBadges();try{if(typeof renderOTs==='function')renderOTs();}catch(e){}
   toast(`${tipo.charAt(0).toUpperCase()+tipo.slice(1)} eliminado`);
 }
 function marcarCheque(id, nuevoEstado){
@@ -8413,7 +8414,7 @@ function marcarCheque(id, nuevoEstado){
   } else {
     toast(`Cheque actualizado: ${nuevoEstado}`);
   }
-  save();renderCreditos();updateBadges();
+  save();renderCreditos();updateBadges();try{if(typeof renderOTs==='function')renderOTs();}catch(e){}
 }
 
 function marcarPagado(id){
@@ -8424,7 +8425,7 @@ function marcarPagado(id){
     cr.saldo=0;
   }
   cr.estado='Pagado';
-  save();renderCreditos();updateBadges();renderDashboard();
+  save();renderCreditos();updateBadges();try{if(typeof renderOTs==='function')renderOTs();}catch(e){}renderDashboard();
   // Auto-switch to paid tab briefly to confirm
   toast(`✅ Cuenta de ${cr.clienteNombre} marcada como pagada — pasó a la lista de Pagados`,'info');
 }
@@ -10616,6 +10617,120 @@ function cerrarPrint(){
   $('modal-print').style.display='none';
   document.body.style.overflow='';
 }
+
+// ── Vista previa OT: ejes trabajados (modal desde Vehículos / historial)
+function otPreviewEjeNombre(code,vt,types){
+  if(!code||code==='General')return 'General';
+  const m=String(code).match(/^(FT|RR)(\d)(?:-(I|D))?$/);if(!m)return String(code);
+  const cam=vt==='camioneta';
+  let base;
+  if(m[1]==='FT')base=cam?'Delantero':('Eje delantero '+m[2]);
+  else{
+    const tipo=(types&&(types[m[2]]||types[+m[2]]))||'';
+    const tlab=tipo==='tag'?'Tag/Pusher':(tipo==='traccion'||tipo==='tracción'?'Tracción':'');
+    base=cam?'Trasero':('Eje trasero '+m[2]);
+    if(tlab&&!cam)base+=' ('+tlab+')';
+  }
+  return m[3]?base+' · '+(m[3]==='I'?'izq.':'der.'):base+(m[3]?'':' (ambos lados)');
+}
+function otPreviewEjesData(o){
+  const vt=o.vtype||'camion';
+  const cfg=(typeof VEH_CFG==='object'&&VEH_CFG[vt])||{};
+  const front=cfg.hF===0?0:(parseInt(o.ejeFront,10)||cfg.dF||1);
+  const rear=parseInt(o.ejeRear,10)||cfg.dR||(vt==='camioneta'?1:2);
+  const types=o.ejeTypes||{};
+  const map={};
+  const add=(code,det)=>{
+    code=String(code||'').trim();if(!code)return;
+    if(!map[code])map[code]={codigo:code,detalle:det||'',items:[]};
+    else if(det&&!map[code].detalle)map[code].detalle=det;
+  };
+  (o.zonasVehiculo||[]).forEach(z=>{if(z&&z.codigo)add(z.codigo,z.detalle||'');});
+  const generales=[];
+  (o.items||[]).forEach(it=>{
+    const zs=typeof _infItemZonas==='function'?_infItemZonas(it):(typeof ejeSplit==='function'?ejeSplit(it.ejes||it.eje||it.zona||''):[]);
+    const nom=it.nombre||'Ítem';
+    zs.forEach(z=>{
+      z=String(z||'').trim();if(!z)return;
+      if(z==='General'){if(!generales.includes(nom))generales.push(nom);return;}
+      add(z,'');
+      if(map[z].items.indexOf(nom)<0)map[z].items.push(nom);
+    });
+  });
+  const codes=Object.keys(map).filter(c=>c&&c!=='General');
+  const has=codes.length>0;
+  return {vt,front,rear,types,map,generales,has,codes};
+}
+function otPreviewEjesDiag(d){
+  const on=new Set();
+  d.codes.forEach(c=>{
+    const m=String(c).match(/^(FT|RR)(\d)(?:-(I|D))?$/);if(!m)return;
+    if(!m[3]){on.add(m[1]+m[2]+'-D');on.add(m[1]+m[2]+'-I');}
+    else on.add(c);
+  });
+  const ax=[];
+  for(let i=d.rear;i>=1;i--)ax.push({pre:'RR',i,tag:(d.types[i]||d.types[String(i)])==='tag'});
+  for(let i=d.front;i>=1;i--)ax.push({pre:'FT',i,tag:false});
+  if(!ax.length)return '';
+  const W=108, axleH=28, top=14, bot=16, H=top+ax.length*axleH+bot;
+  const mkTire=(code,x,cy)=>{
+    const sel=on.has(code);
+    const fill=sel?'#FAC775':'#12161C', stroke=sel?'#854F0B':'#0A0D12', tc=sel?'#7A3C08':'#C8D8E8';
+    const lbl=code.endsWith('-D')?'D':'I';
+    return `<rect x="${x}" y="${cy-9}" width="22" height="18" rx="3" fill="${fill}" stroke="${stroke}" stroke-width="1.2"/>
+      <text x="${x+11}" y="${cy+3.5}" text-anchor="middle" font-size="8.5" font-weight="700" fill="${tc}" font-family="Inter,sans-serif">${lbl}</text>`;
+  };
+  let y=top+axleH/2, body='';
+  ax.forEach((a,idx)=>{
+    const bar=a.tag?'#C9974D':'#3E4E60';
+    const code=a.pre+a.i;
+    const lit=on.has(code+'-D')||on.has(code+'-I');
+    body+=`<line x1="28" y1="${y}" x2="80" y2="${y}" stroke="${bar}" stroke-width="5" stroke-linecap="butt" opacity="0.92"/>
+      <line x1="28" y1="${y}" x2="80" y2="${y}" stroke="rgba(255,255,255,.12)" stroke-width="1.6"/>
+      ${mkTire(code+'-D',6,y)}${mkTire(code+'-I',80,y)}
+      <text x="54" y="${y+3}" text-anchor="middle" font-size="8" font-weight="700" fill="${lit?'rgba(255,255,255,.95)':'rgba(255,255,255,.7)'}" font-family="Inter,sans-serif">${code}</text>`;
+    y+=axleH;
+  });
+  const tip='Atrás arriba · Frente abajo · D izquierda / I derecha (vista superior)';
+  return `<div class="ot-eje-diag" title="${_e(tip)}">
+    <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">
+      <text x="54" y="10" text-anchor="middle" font-size="7" font-weight="700" letter-spacing=".08em" fill="currentColor" opacity=".45" font-family="Inter,sans-serif">ATRÁS</text>
+      ${body}
+      <text x="54" y="${H-4}" text-anchor="middle" font-size="7" font-weight="700" letter-spacing=".08em" fill="currentColor" opacity=".45" font-family="Inter,sans-serif">FRENTE</text>
+    </svg>
+  </div>`;
+}
+function otPreviewEjesHTML(o){
+  const d=otPreviewEjesData(o);
+  if(!d.has)return `<div class="ot-ejes ot-ejes-empty"><div class="ot-ejes-hd">Ejes trabajados</div><div class="ot-ejes-none">Sin ejes registrados</div></div>`;
+  const all=d.codes;
+  const rank=c=>{const m=String(c).match(/^(FT|RR)(\d)(?:-(I|D))?$/);if(!m)return 900;return (m[1]==='FT'?0:100)+(+m[2])*4+(m[3]==='D'?1:m[3]==='I'?2:0);};
+  const ord=all.slice().sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b));
+  const rows=ord.map(code=>{
+    const z=d.map[code];if(!z)return '';
+    const name=otPreviewEjeNombre(code,d.vt,d.types);
+    const det=(z.detalle||'').trim();
+    const its=z.items||[];
+    return `<div class="ot-eje-row">
+      <span class="ot-eje-code">${_e(code)}</span>
+      <span class="ot-eje-name">${_e(name)}</span>
+      ${det?`<span class="ot-eje-det">— ${_e(det)}</span>`:''}
+      ${its.length?`<div class="ot-eje-its">${_e(its.join(' · '))}</div>`:''}
+    </div>`;
+  }).join('');
+  const gen=d.generales.length?`<div class="ot-eje-gen">Ítems generales (sin eje): ${_e(d.generales.join(' · '))}</div>`:'';
+  return `<div class="ot-ejes">
+    <div class="ot-ejes-hd">Ejes trabajados</div>
+    <div class="ot-ejes-body"><div class="ot-ejes-list">${rows}${gen}</div></div>
+  </div>`;
+}
+function otPreviewItemEje(i,o){
+  const raw=i.ejes||i.eje||i.zona||'';
+  const t=typeof ejeTexto==='function'?ejeTexto(raw,o.vtype):(Array.isArray(raw)?raw.join(', '):String(raw||''));
+  if(!t||t==='General')return '';
+  return ` <span class="ot-it-eje">${_e(t)}</span>`;
+}
+
 function verOTRapido(folio){
   const o=DB.ordenes.find(x=>x.folio===folio);
   if(!o){toast('OT no encontrada','err');return;}
@@ -10648,6 +10763,7 @@ function verOTRapido(folio){
     <!-- Diagnóstico -->
     ${o.diag?`<div style="background:var(--accent-light);border-left:3px solid var(--accent);padding:8px 12px;border-radius:0 var(--radius) var(--radius) 0;margin-bottom:12px;font-size:12px"><strong>Diagnóstico:</strong> ${o.diag}</div>`:''}
     ${o.obs?`<div style="font-size:12px;color:var(--text2);margin-bottom:12px">📋 ${o.obs}</div>`:''}
+    ${otPreviewEjesHTML(o)}
     <!-- Ítems -->
     ${o.items.length?`
       <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text2);margin-bottom:6px">Trabajo realizado (${o.items.length} ítem${o.items.length!==1?'s':''})</div>
@@ -15272,8 +15388,9 @@ function renderKanban(){
   k.innerHTML=COLS.map(([s,c])=>{const its=ots.filter(o=>(o.estado||'Recibido')===s);
     return `<div class="tsx-col" data-est="${esc(s)}"><h4 style="color:${c}">${esc(s)} <b>${its.length}</b></h4>${its.map(o=>{
       const venc=o.fechaEst&&o.fechaEst<hoy&&!/^(Listo|Entregado)/.test(o.estado||'');
+      const ps=(typeof payState==='function')?payState(o):{k:'pend',t:''};
       return `<div class="tsx-card${venc?' venc':''}" draggable="true" data-folio="${esc(o.folio)}" style="--tsxc:${c}">
-        <div style="display:flex;justify-content:space-between"><span class="f">${esc(o.folio)}</span><span>${money(+o.total||0)}</span></div>
+        <div style="display:flex;justify-content:space-between"><span class="f">${esc(o.folio)}</span><span class="ot-amt pay-${/^Entregado/.test(o.estado||'')?ps.k:'wip'}" title="${/^Entregado/.test(o.estado||'')?(ps.t||''):'Aún no entregada'}">${money(+o.total||0)}</span></div>
         <div style="font-weight:600;margin-top:3px">${esc(o.clienteNombre||'—')}</div>
         <div class="m">🚗 ${esc(o.patente||'')} ${esc(o.marca||'')} ${esc(o.modelo||'')}</div>
         ${o.mecanico?`<div class="m">🔧 ${esc(o.mecanico)}</div>`:''}
@@ -15715,6 +15832,25 @@ div[style*="overflow:hidden"]:has(.ac-wrap)>div:first-child{border-radius:var(--
 .ot-tl>div::before{content:"";position:absolute;top:9px;left:-50%;width:100%;height:3px;background:var(--border)}.ot-tl>div:first-child::before{display:none}.ot-tl>div.ok::before{background:#16a34a}
 .ot-tl i{display:inline-block;position:relative;z-index:1;width:20px;height:20px;border-radius:50%;background:var(--surface2);border:3px solid var(--surface);box-shadow:0 0 0 1px var(--border)}
 .ot-tl .ok i{background:#16a34a}.ot-tl .cur i{background:var(--brand);box-shadow:0 0 0 3px rgba(var(--brand-rgb),.25)}.ot-tl b{display:block;font-size:11px}.ot-tl small{color:var(--text2);font-size:10px}
+.ot-ejes{background:var(--surface2);border-radius:var(--radius);padding:10px 14px;margin-bottom:12px}
+.ot-ejes-hd{font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px}
+.ot-ejes-body{display:block}
+.ot-ejes-none{font-size:12px;color:var(--text3);font-style:italic}
+.ot-ejes.ot-ejes-empty{padding:8px 14px}.ot-ejes-empty .ot-ejes-hd{margin-bottom:3px}
+.ot-eje-diag{width:108px;margin:0 auto;user-select:none}
+.ot-eje-diag svg{display:block;width:108px;height:auto}
+.ot-ejes-list{display:flex;flex-direction:column;gap:7px;min-width:0}
+.ot-eje-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;font-size:12px;line-height:1.35}
+.ot-eje-code{font-size:10px;font-weight:700;font-family:ui-monospace,'JetBrains Mono',monospace;letter-spacing:.02em;padding:1px 7px;border-radius:10px;background:var(--teal-light);color:var(--teal);white-space:nowrap}
+.ot-eje-name{font-weight:600}
+.ot-eje-det{color:var(--text2);font-size:11.5px}
+.ot-eje-its{color:var(--text3);font-size:11px;width:100%;padding-left:1px}
+.ot-eje-gen{font-size:11px;color:var(--text2);padding-top:2px}
+.ot-it-eje{display:inline-block;margin:2px 0 0 6px;vertical-align:middle;font-size:9px;font-weight:700;letter-spacing:.02em;padding:1px 6px;border-radius:8px;background:var(--teal-light);color:var(--teal);white-space:nowrap}
+.ot-ejes.ot-ejes-nodiag .ot-eje-diag{display:none}
+.ot-ejes.ot-ejes-nodiag .ot-ejes-body{grid-template-columns:1fr}
+@media(max-width:520px){.ot-ejes-body{grid-template-columns:1fr}.ot-eje-diag{margin-bottom:2px}}
+
 .nv-btn{margin-left:8px}
 body.wz-open #tsx-kbtn{display:none!important}
 #sec-cotizaciones .folio-cot{color:var(--brand-deep)!important;background:#FDECEC!important;border-color:#f3c4c6!important}body.dark #sec-cotizaciones .folio-cot{background:#2A0E10!important;color:#ff9a9e!important}
@@ -16363,7 +16499,7 @@ function mover(id,dest){
   }
   if(dest==='Vencido'){toast('"Vencido" se calcula solo según la fecha de vencimiento','warn');return;}
 }
-function after(){try{renderCreditos();}catch(e){}try{updateBadges();}catch(e){}try{renderDashboard();}catch(e){}paint();}
+function after(){try{renderCreditos();}catch(e){}try{updateBadges();}catch(e){}try{renderDashboard();}catch(e){}try{if(typeof renderOTs==='function')renderOTs();}catch(e){}paint();}
 window.kcMover=mover;
 /* abono modal: refrescar kanban al confirmar */
 const _ca=window.confirmarAbono;if(_ca)window.confirmarAbono=function(){const r=_ca.apply(this,arguments);try{paint();}catch(e){}return r;};
@@ -18242,6 +18378,7 @@ function payState(o){
   return {k:'ok',t:'Pagada',i:'check',sub:'Venta '+H(v.folio)+(v.fpago?' · '+H(v.fpago):'')};
 }
 window.pvPayState=o=>{const r=payState(typeof o==='string'?DBo().find(x=>x.folio===o):o);return r.k;};
+window.payState=payState;
 /* ---- 1. Panel lateral de detalle de OT ---- */
 const scrim=d.createElement('div');scrim.className='pv-scrim no-print';
 const panel=d.createElement('aside');panel.className='pv-panel no-print';panel.id='pv-otpanel';
@@ -18459,7 +18596,7 @@ const KINDS={
     '<div class="pv-sec"><h4>Ítems</h4><div class="pv-items">'+items+'</div></div>'+
     '<div class="pv-total'+(sena?(saldo>0?' pay-pend':' pay-ok'):'')+'">'+(sena?'<span class="pv-paylbl">'+ic(saldo>0?'wallet':'circle-check')+(saldo>0?'Saldo '+$m(saldo):'Pagado con seña')+'</span>':'')+(+p.descuento?'<small>Descuento '+$m(p.descuento)+'</small>':'')+'<small>Total pedido</small><b>'+$m(p.total)+'</b>'+(sena?'<small class="pv-paysub">Seña recibida '+$m(sena)+'</small>':'')+'</div>'+
     '<div class="pv-sec"><h4>Estado</h4><select class="pv-est" data-act="estado" aria-label="Cambiar estado">'+PED_ST.map(s=>'<option'+(est===s?' selected':'')+' value="'+H(s)+'">'+H(s)+'</option>').join('')+'</select></div>'+
-   '</div><div class="pv-p-foot">'+btn('editar','pencil','Editar','btn-primary')+btn('pdf','printer','PDF')+(p.tel?btn('wa','message-circle','WhatsApp','btn-green'):'')+btn('venta','receipt','Registrar venta')+btn('mas','list','Más opciones','btn-ghost')+'</div>';},
+   '</div><div class="pv-p-foot">'+btn('editar','pencil','Editar','btn-primary')+btn('pdf','printer','PDF')+(p.tel?btn('wa','message-circle','WhatsApp','btn-green'):'')+((p.ventaFolio||((DB.ventas||[]).some(v=>v.pedidoOrigen===p.folio)))?'':btn('venta','receipt','Registrar venta'))+btn('mas','list','Más opciones','btn-ghost')+'</div>';},
   act(a,k){if(a==='editar')call('abrirEditPed',k);else if(a==='pdf')call('imprimirPedido',k);else if(a==='wa')call('waPed',k);else if(a==='venta'){sClose();call('pedidoAVenta',k);}else if(a==='mas')expand('ped-'+k);},
   estado(k,v){call('actualizarEstadoPed',k,v);}},
  prov:{label:'Detalle del proveedor',find:k=>((typeof DB!=='undefined'&&DB.proveedores)||[]).find(p=>p.id===k),
@@ -18650,5 +18787,974 @@ body.dark textarea:focus:not(:where(#print-content *)){
 }
 </style>
 <!-- ══ PV37 PALETTE END ══ -->
+
+<!-- ══ PV38 OT AMOUNTS START ══ -->
+<style id="pv38-css">
+/* Color del monto en lista y kanban de OT, según payState (ok/pend/oc). No afecta documentos de impresión. */
+.ot-amt{
+  display:inline-block;
+  font-variant-numeric:tabular-nums;
+  border-radius:999px;
+  padding:.1em .55em;
+  line-height:1.3;
+}
+.ot-amt.pay-ok{ color:#15803D; background:rgba(22,163,74,.12); }
+.ot-amt.pay-pend{ color:#B91C1C; background:rgba(185,28,28,.10); }
+.ot-amt.pay-oc{ color:#B45309; background:rgba(180,83,9,.12); }
+.ot-amt.pay-wip{ color:#5B6170; background:rgba(120,128,145,.12); }
+body.dark .ot-amt.pay-wip{ color:#A3A9B6; background:rgba(163,169,182,.10); }
+body.dark .ot-amt.pay-ok{ color:#86EFAC; background:rgba(134,239,172,.12); }
+body.dark .ot-amt.pay-pend{ color:#FCA5A5; background:rgba(252,165,165,.12); }
+body.dark .ot-amt.pay-oc{ color:#FCD34D; background:rgba(252,211,77,.14); }
+@media print{
+  .ot-amt{ color:inherit !important; background:none !important; padding:0; }
+}
+</style>
+<!-- ══ PV38 OT AMOUNTS END ══ -->
+<!-- ══ V38 PEDIDO START ══ -->
+<style>
+/* TallerSys — Convertir cotización aceptada en Pedido de Fabricación + venta con OC
+   Capa aislada v38-pedido. Acento verde petróleo #1A8F9A sobre fondo rojizo v37.
+   No toca plantillas de impresión ni colores de estado de pago. */
+
+#pf-cot-scrim{
+  position:fixed;inset:0;z-index:8580;background:rgba(8,8,10,.58);
+  opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .35s ease,visibility 0s linear .35s;
+}
+#pf-cot-scrim.on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .35s ease,visibility 0s}
+body.dark #pf-cot-scrim{background:rgba(4,5,8,.72)}
+
+#pf-cot-panel.pv-panel{
+  z-index:8590;width:min(560px,100vw);
+}
+#pf-cot-panel .pf-p-glow{
+  position:absolute;inset:auto auto 20% -20%;width:80%;height:50%;pointer-events:none;
+  background:radial-gradient(circle,rgba(var(--ambient-rgb),.22),transparent 65%);
+}
+body:not(.dark) #pf-cot-panel .pf-p-glow{
+  background:radial-gradient(circle,rgba(var(--ambient-rgb),.10),transparent 65%);
+}
+
+.pf-cot-btn{white-space:nowrap}
+.pf-folio-tag,.pf-oc-badge{
+  font-size:10px;font-weight:700;letter-spacing:.02em;
+  background:rgba(var(--brand-rgb),.14);color:var(--brand-deep);
+  border:1px solid rgba(var(--brand-rgb),.28);
+  padding:2px 7px;border-radius:10px;
+}
+body.dark .pf-folio-tag,body.dark .pf-oc-badge{
+  background:rgba(var(--brand-rgb),.18);color:var(--brand-soft);
+  border-color:rgba(var(--brand-rgb),.32);
+}
+
+.pf-hint{
+  font-size:12px;color:var(--text2);background:var(--surface2);
+  border-left:3px solid var(--brand);border-radius:8px;padding:9px 12px;margin:0 0 12px;
+}
+.pf-sum{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.pf-chip{
+  border:1px solid var(--border);background:var(--surface2);border-radius:10px;
+  padding:7px 11px;min-width:110px;flex:1 1 42%;
+}
+.pf-chip b{display:block;font-size:12.5px;font-weight:700;color:var(--text)}
+.pf-chip span{font-size:10.5px;color:var(--text2)}
+.pf-items{margin:0 0 14px;overflow:auto;border:1px solid var(--border);border-radius:10px}
+.pf-items table{width:100%;border-collapse:collapse;font-size:12px}
+.pf-items th,.pf-items td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--border)}
+.pf-items th{font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);font-weight:700}
+.pf-items tr:last-child td{border-bottom:0}
+.pf-items .tr{text-align:right;font-family:'JetBrains Mono',ui-monospace,monospace;font-weight:600}
+.pf-items .muted{color:var(--text3);font-weight:400}
+.pf-form{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin-bottom:8px}
+.pf-form .field{display:flex;flex-direction:column;gap:4px}
+.pf-form .field.wide{grid-column:1/-1}
+.pf-form label{font-size:11px;font-weight:700;color:var(--text2);letter-spacing:.02em}
+.pf-form input,.pf-form textarea{
+  width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);
+  border-radius:8px;background:var(--bg);color:var(--text);font:inherit;font-size:13px;
+}
+.pf-form input:focus,.pf-form textarea:focus{
+  outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(var(--brand-rgb),.18);
+}
+.pf-form textarea{min-height:64px;resize:vertical}
+.pf-file{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  font-size:12px;color:var(--text2);
+}
+.pf-file input[type=file]{font-size:12px}
+.pf-note{
+  grid-column:1/-1;font-size:11px;color:var(--text2);
+  background:rgba(var(--brand-rgb),.08);border-radius:8px;padding:8px 10px;
+}
+body.dark .pf-note{background:rgba(var(--brand-rgb),.12)}
+#pf-cot-panel .pv-p-foot{
+  display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;
+  padding:12px 16px 16px;border-top:1px solid var(--border);flex-shrink:0;
+  background:var(--surface);
+}
+
+@media (max-width:768px){
+  #pf-cot-panel.pv-panel{
+    top:auto;left:0;width:100vw;height:100%;max-height:100dvh;
+    border-left:0;border-radius:0;transform:translateY(100%);
+  }
+  #pf-cot-panel.pv-panel.on{transform:none}
+  .pf-form{grid-template-columns:1fr}
+  .pf-chip{flex:1 1 100%;min-width:0}
+  .pf-cot-btn{white-space:normal}
+}
+
+@media (prefers-reduced-motion:reduce){
+  #pf-cot-scrim,#pf-cot-panel.pv-panel{transition:none!important}
+}
+
+@media print{
+  #pf-cot-scrim,#pf-cot-panel{display:none!important}
+}
+</style>
+<script>
+/* TallerSys — Convertir cotización aceptada en Pedido de Fabricación + venta con OC
+   Capa aislada (v38-pedido). No inventa colecciones: usa DB.pedidos, DB.ventas, DB.creditos
+   y actualiza DB.cotizaciones. Reutiliza la estructura de guardarPedido + confirmarFpagoOT.
+
+   Qué hace el sistema HOY con una venta + OC:
+   - Al registrar la venta de una OT "Entregado s/OC", el modal muestra N° de OC y
+     preselecciona Crédito. confirmarFpagoOT crea la venta con numOC y, si el pago es
+     Crédito, un registro en DB.creditos (estado Pendiente) cuya desc incluye "OC: …".
+   - pedidoAVenta usa el mismo modal, pero NO muestra el campo OC, y al confirmar marca
+     el pedido como Retirado (es el cobro al entregar, no al aceptar la cotización).
+
+   Esta capa, en un solo paso (cotización Aceptada):
+   1) Crea el pedido en estado Recibido (aún no se fabrica ni se retira).
+   2) Crea la venta vinculada (pedidoOrigen + cotOrigen + numOC) en Crédito.
+   3) Crea la cuenta por cobrar, igual que una venta con OC.
+   4) Marca la cotización Convertida con pfFolio (no otFolio).
+   No descuenta stock (igual que confirmarFpagoOT cuando la origen es un pedido).
+*/
+(function(){
+'use strict';
+if(window.__pfCotPatch)return;
+window.__pfCotPatch=true;
+
+const d=document;
+const $id=id=>d.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>{
+  try{if(typeof fmt==='function')return fmt(+n||0);}catch(e){}
+  return '$'+Math.round(+n||0).toLocaleString('es-CL');
+};
+const cloneItems=arr=>(arr||[]).map(it=>{
+  const o={...it};
+  if(o.sub==null){
+    const dto=+o.dto||0;
+    const sub=Math.round((+o.qty||0)*(+o.pu||0)*(1-dto/100));
+    const iva=o.iva?Math.round(sub*0.19):0;
+    o.sub=sub+iva;
+  }
+  return o;
+});
+const nextFolio=(arr,prefix)=>{
+  const nums=(arr||[]).map(x=>parseInt(String(x.folio||'').replace(prefix+'-',''),10)||0);
+  return prefix+'-'+String((nums.length?Math.max(...nums):0)+1).padStart(4,'0');
+};
+const alreadyConv=c=>!!(c&&(c.estado==='Convertida'||c.otFolio||c.pfFolio));
+const canToPedido=c=>!!(c&&c.estado==='Aceptada'&&!c.otFolio&&!c.pfFolio);
+const existingPedido=folio=>(DB.pedidos||[]).find(p=>p.cotizacionOrigen===folio);
+const existingVenta=folio=>(DB.ventas||[]).find(v=>v.cotOrigen===folio&&v.pedidoOrigen);
+
+/* adjuntos de OC: solo locales, como docAdj (no van a Firestore) */
+try{if(typeof SY_SKIP!=='undefined'&&Array.isArray(SY_SKIP)&&!SY_SKIP.includes('ocAdj'))SY_SKIP.push('ocAdj','ocAdjNom');}catch(e){}
+
+let curFolio=null,lastFocus=null;
+
+function ensureUI(){
+  if($id('pf-cot-panel'))return;
+  const scrim=d.createElement('div');
+  scrim.id='pf-cot-scrim';
+  scrim.className='no-print';
+  scrim.addEventListener('click',close);
+  const pan=d.createElement('aside');
+  pan.id='pf-cot-panel';
+  pan.className='pv-panel no-print';
+  pan.setAttribute('role','dialog');
+  pan.setAttribute('aria-modal','true');
+  pan.setAttribute('aria-hidden','true');
+  pan.setAttribute('aria-labelledby','pf-cot-title');
+  pan.innerHTML=`
+    <div class="pv-p-glow pf-p-glow" aria-hidden="true"></div>
+    <div class="pv-p-head">
+      <div>
+        <span class="pv-p-folio" id="pf-cot-kicker">Pedido de fabricación</span>
+        <h2 id="pf-cot-title">Convertir cotización</h2>
+      </div>
+      <button type="button" class="pv-p-x" id="pf-cot-x" aria-label="Cerrar">✕</button>
+    </div>
+    <div class="pv-p-body" id="pf-cot-body"></div>
+    <div class="pv-p-foot" id="pf-cot-foot"></div>`;
+  d.body.appendChild(scrim);
+  d.body.appendChild(pan);
+  $id('pf-cot-x').addEventListener('click',close);
+  d.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&pan.classList.contains('on')){e.preventDefault();close();}
+  });
+}
+
+function close(){
+  const pan=$id('pf-cot-panel'),scrim=$id('pf-cot-scrim');
+  if(!pan||!pan.classList.contains('on'))return;
+  pan.classList.remove('on');
+  if(scrim)scrim.classList.remove('on');
+  pan.setAttribute('aria-hidden','true');
+  if(!$id('pv-otpanel')?.classList.contains('on')&&!$id('pv-sidepanel')?.classList.contains('on')){
+    d.body.classList.remove('pv-panel-on');
+  }
+  curFolio=null;
+  try{lastFocus&&lastFocus.focus&&lastFocus.focus({preventScroll:true});}catch(e){}
+}
+
+function open(folio){
+  ensureUI();
+  const c=(DB.cotizaciones||[]).find(x=>x.folio===folio);
+  if(!c)return;
+  if(c.otFolio){toast('Esta cotización ya fue convertida en la orden '+c.otFolio,'warn');return;}
+  if(alreadyConv(c)||existingPedido(folio)){
+    toast('Esta cotización ya fue convertida en el pedido '+(c.pfFolio||existingPedido(folio).folio),'warn');
+    return;
+  }
+  if(c.estado!=='Aceptada'){toast('Solo se puede convertir una cotización aceptada','warn');return;}
+  const pf=nextFolio(DB.pedidos||[],'PF');
+    const items=c.items||[];
+  const pan=$id('pf-cot-panel'),scrim=$id('pf-cot-scrim'),body=$id('pf-cot-body'),foot=$id('pf-cot-foot');
+  lastFocus=d.activeElement;
+  curFolio=folio;
+  $id('pf-cot-title').textContent='Convertir '+folio+' en pedido';
+  body.innerHTML=`
+    <div class="pf-hint">Se creará el pedido <b>${esc(pf)}</b> en estado <b>Recibido</b> con la OC, y la cotización quedará como <b>Convertida</b> (enlazada al pedido). <b>No</b> se registra venta ahora: la venta se genera desde Pedidos (<b>Registrar venta</b>) al entregar.</div>
+    <div class="pf-sum">
+      <div class="pf-chip"><b>${esc(c.clienteNombre||'—')}</b><span>Cliente ${esc(c.clienteRut||'')}</span></div>
+      <div class="pf-chip"><b>${esc(c.patente||'—')}</b><span>${esc([c.marca,c.modelo].filter(Boolean).join(' ')||'Vehículo / sin patente')}</span></div>
+      <div class="pf-chip"><b>${esc(items.length)} ítem${items.length!==1?'s':''}</b><span>Se copian al pedido</span></div>
+      <div class="pf-chip"><b>${esc(money(c.total))}</b><span>Total${c.descuento>0?' (desc. '+money(c.descuento)+')':''}</span></div>
+    </div>
+    <div class="pf-items"><table>
+      <thead><tr><th>Ítem</th><th>Cant.</th><th class="tr">P. unit.</th><th class="tr">Subtotal</th></tr></thead>
+      <tbody>${items.map(it=>{
+        const sub=it.sub!=null?it.sub:(()=>{const dto=+it.dto||0;const s=Math.round((+it.qty||0)*(+it.pu||0)*(1-dto/100));return s+(it.iva?Math.round(s*0.19):0);})();
+        return `<tr><td>${esc(it.nombre)}</td><td>${esc(it.qty)} <span class="muted">${esc(it.unidad||'')}</span></td><td class="tr">${esc(money(it.pu))}</td><td class="tr">${esc(money(sub))}</td></tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    <div class="pf-form">
+      <div class="field"><label for="pf-oc">N° Orden de Compra (OC) *</label>
+        <input id="pf-oc" autocomplete="off" placeholder="Ej: OC-2026-1234"></div>
+      <div class="field"><label for="pf-oc-fecha">Fecha de la OC</label>
+        <input id="pf-oc-fecha" type="date"></div>
+      <div class="field"><label for="pf-fecha-est">Fecha de entrega comprometida</label>
+        <input id="pf-fecha-est" type="date"></div>
+      <div class="field wide"><label for="pf-obs">Observaciones</label>
+        <textarea id="pf-obs" placeholder="Notas del pedido, condiciones de la OC…">${esc(c.obs||'')}</textarea></div>
+      <div class="field wide"><label>Archivo de la OC (opcional, máx. 2 MB)</label>
+        <div class="pf-file">
+          <input id="pf-oc-file" type="file" accept="application/pdf,image/*">
+          <span id="pf-oc-adj-nom">Sin archivo</span>
+          <button type="button" class="btn btn-xs" id="pf-oc-adj-clear" style="display:none">Quitar</button>
+          <input type="hidden" id="pf-oc-adj-data" value="">
+        </div>
+      </div>
+      <div class="pf-note">Al entregar el pedido, usa <b>Registrar venta</b> en Pedidos: ahí eliges la forma de pago (Crédito crea la cuenta por cobrar) y la venta lleva la OC. El stock se descuenta una sola vez, al quedar <b>Retirado</b>. El PDF del pedido para el cliente sigue sin precios unitarios.</div>
+    </div>`;
+  foot.innerHTML=`
+    <button type="button" class="btn" id="pf-cot-cancel">Cancelar</button>
+    <button type="button" class="btn btn-primary" id="pf-cot-ok">✓ Crear pedido</button>`;
+  $id('pf-cot-cancel').onclick=close;
+  $id('pf-cot-ok').onclick=()=>confirmar(folio);
+  const file=$id('pf-oc-file'),clear=$id('pf-oc-adj-clear');
+  file.onchange=()=>onFile(file);
+  clear.onclick=()=>clearFile();
+  const was=pan.classList.contains('on');
+  pan.setAttribute('aria-hidden','false');
+  d.body.classList.add('pv-panel-on');
+  if(!was){
+    requestAnimationFrame(()=>{pan.classList.add('on');scrim.classList.add('on');});
+    if(!matchMedia('(max-width:768px)').matches)setTimeout(()=>{try{$id('pf-oc').focus({preventScroll:true});}catch(e){}},120);
+  }else{
+    try{$id('pf-oc').focus();}catch(e){}
+  }
+}
+
+function onFile(input){
+  const file=input.files&&input.files[0];
+  if(!file)return;
+  if(file.size>2*1024*1024){toast('Archivo demasiado grande (máx. 2 MB)','err');input.value='';return;}
+  const r=new FileReader();
+  r.onload=e=>{
+    $id('pf-oc-adj-data').value=e.target.result||'';
+    $id('pf-oc-adj-nom').textContent=file.name;
+    $id('pf-oc-adj-clear').style.display='inline';
+  };
+  r.readAsDataURL(file);
+  input.value='';
+}
+function clearFile(){
+  const data=$id('pf-oc-adj-data'),nom=$id('pf-oc-adj-nom'),clr=$id('pf-oc-adj-clear'),f=$id('pf-oc-file');
+  if(data)data.value='';
+  if(nom)nom.textContent='Sin archivo';
+  if(clr)clr.style.display='none';
+  if(f)f.value='';
+}
+
+function confirmar(folio){
+  const c=(DB.cotizaciones||[]).find(x=>x.folio===folio);
+  if(!c){close();return;}
+  if(c.otFolio){toast('Esta cotización ya fue convertida en la orden '+c.otFolio,'warn');return;}
+  if(alreadyConv(c)||existingPedido(folio)||existingVenta(folio)){
+    toast('Esta cotización ya fue convertida. No se puede duplicar.','warn');return;
+  }
+  const oc=($id('pf-oc')?.value||'').trim();
+  if(!oc){toast('Ingresa el N° de Orden de Compra','err');try{$id('pf-oc').focus();}catch(e){}return;}
+  const ocFecha=$id('pf-oc-fecha')?.value||'';
+  const fechaEst=$id('pf-fecha-est')?.value||'';
+  const obs=($id('pf-obs')?.value||'').trim();
+  const ocAdj=$id('pf-oc-adj-data')?.value||'';
+  const ocAdjNom=($id('pf-oc-adj-nom')?.textContent||'').trim();
+  const adjNom=ocAdj&&ocAdjNom&&ocAdjNom!=='Sin archivo'?ocAdjNom:'';
+  if(!DB.pedidos)DB.pedidos=[];
+  if(!DB.ventas)DB.ventas=[];
+  if(!DB.creditos)DB.creditos=[];
+  const pfFolio=nextFolio(DB.pedidos,'PF');
+  const fecha=(typeof today==='function'?today():new Date().toISOString().slice(0,10));
+  const items=cloneItems(c.items);
+  const total=+c.total||0;
+  const descuento=+c.descuento||0;
+  const creado=new Date().toISOString();
+  const descPed='Desde '+folio+' · OC: '+oc;
+
+  DB.pedidos.unshift({
+    folio:pfFolio,fechaIn:fecha,fechaEst,
+    clienteId:c.clienteId||null,clienteNombre:c.clienteNombre||'',clienteRut:c.clienteRut||'',
+    tel:c.tel||'',
+    vehiculoId:c.vehiculoId||null,patente:c.patente||'',marca:c.marca||'',modelo:c.modelo||'',
+    mecanicos:[],desc:descPed,items,descuento,total,sena:0,saldoPendiente:total,
+    fpago:'',obs,docTipo:'Sin Boleta/Factura',docFolio:'',docFecha:'',
+    estado:'Recibido',cotizacionOrigen:folio,numOC:oc,ocFecha,
+    ocAdj:ocAdj||'',ocAdjNom:adjNom,creado
+  });
+
+  c.estado='Convertida';
+  c.pfFolio=pfFolio;
+
+  try{save();}catch(e){console.warn('pf save',e);toast('No se pudo guardar','err');return;}
+  close();
+  try{renderCots();}catch(e){}
+  try{renderPedidos();}catch(e){}
+  try{renderVentas();}catch(e){}
+  try{if(typeof renderCreditos==='function')renderCreditos();}catch(e){}
+  try{renderDashboard();}catch(e){}
+  try{updateBadges();}catch(e){}
+  toast('Pedido '+pfFolio+' creado · OC '+oc+' — la venta se registra al entregar');
+}
+
+/* ——— Inyectar botón y badges en listas ya renderizadas ——— */
+function enhanceCots(){
+  (DB.cotizaciones||[]).forEach(c=>{
+    const body=$id('c-'+c.folio);if(!body)return;
+    const row=body.closest('.exp-row');if(!row)return;
+    const hdrLeft=row.querySelector('.exp-hdr > div');
+    if(c.pfFolio&&hdrLeft&&!hdrLeft.querySelector('.pf-folio-tag')){
+      hdrLeft.insertAdjacentHTML('beforeend',`<span class="folio-tag pf-folio-tag">→ ${esc(c.pfFolio)}</span>`);
+    }
+    if(c.ventaFolio&&c.pfFolio&&hdrLeft&&!hdrLeft.querySelector('.pf-vt-tag')){
+      hdrLeft.insertAdjacentHTML('beforeend',`<span class="folio-tag pf-vt-tag" style="font-size:10px">Venta ${esc(c.ventaFolio)}</span>`);
+    }
+    const lock=body.querySelector('div');
+    if(c.pfFolio&&lock&&/bloqueada/.test(lock.textContent||'')&&!lock.dataset.pf){
+      lock.dataset.pf='1';
+      lock.insertAdjacentHTML('beforeend',` · Pedido ${esc(c.pfFolio)}${c.ventaFolio?' · Venta '+esc(c.ventaFolio):''}`);
+    }
+    const acts=body.querySelector('.row-acts');if(!acts)return;
+    if(!canToPedido(c)){
+      const stale=acts.querySelector('.pf-cot-btn');
+      if(stale)stale.remove();
+      return;
+    }
+    if(acts.querySelector('.pf-cot-btn'))return;
+    const btn=`<button type="button" class="btn btn-xs btn-primary pf-cot-btn" onclick="event.stopPropagation();pfCotAbrir('${esc(c.folio)}')">🏭 Convertir en Pedido de Fabricación</button>`;
+    const otBtn=[...acts.querySelectorAll('button')].find(b=>(b.getAttribute('onclick')||'').includes('cotAVenta'));
+    if(otBtn)otBtn.insertAdjacentHTML('afterend',btn);
+    else{
+      const del=[...acts.querySelectorAll('button')].find(b=>(b.getAttribute('onclick')||'').includes('eliminarCot'));
+      if(del)del.insertAdjacentHTML('beforebegin',btn);
+      else acts.insertAdjacentHTML('beforeend',btn);
+    }
+  });
+}
+
+function enhancePedidos(){
+  (DB.pedidos||[]).forEach(p=>{
+    const body=$id('ped-'+p.folio);if(!body)return;
+    const row=body.closest('.exp-row');if(!row)return;
+    const hdrLeft=row.querySelector('.exp-hdr > div');
+    if(hdrLeft){
+      if(p.cotizacionOrigen&&!hdrLeft.querySelector('.pf-cot-origin')){
+        hdrLeft.insertAdjacentHTML('beforeend',`<span class="folio-cot pf-cot-origin" style="font-size:10px">desde ${esc(p.cotizacionOrigen)}</span>`);
+      }
+      if(p.numOC&&!hdrLeft.querySelector('.pf-oc-badge')){
+        hdrLeft.insertAdjacentHTML('beforeend',`<span class="pf-oc-badge">OC ${esc(p.numOC)}</span>`);
+      }
+      if(p.ventaFolio&&!hdrLeft.querySelector('.pf-vt-tag')){
+        hdrLeft.insertAdjacentHTML('beforeend',`<span class="folio-tag pf-vt-tag" style="font-size:10px">Venta ${esc(p.ventaFolio)}</span>`);
+      }
+    }
+    const acts=body.querySelector('.row-acts');
+    if(acts&&(p.ventaFolio||(DB.ventas||[]).find(v=>v.pedidoOrigen===p.folio))){
+      const reg=[...acts.querySelectorAll('button')].find(b=>(b.getAttribute('onclick')||'').includes('pedidoAVenta'));
+      if(reg&&!reg.dataset.pfDone){
+        reg.dataset.pfDone='1';
+        reg.textContent='✓ Venta registrada';
+        reg.disabled=true;
+        reg.title='Ya tiene venta '+(p.ventaFolio||'');
+      }
+    }
+  });
+}
+
+function enhanceVentas(){
+  (DB.ventas||[]).forEach(v=>{
+    const hdr=d.querySelector(`#lista-ventas .exp-row .exp-hdr`);
+    void hdr;
+    const body=$id('v-'+v.folio);
+    const row=body?body.closest('.exp-row'):[...d.querySelectorAll('#lista-ventas .exp-row')].find(r=>{
+      const t=r.querySelector('.folio-tag');return t&&t.textContent.trim()===v.folio;
+    });
+    if(!row)return;
+    const hdrLeft=row.querySelector('.exp-hdr > div');if(!hdrLeft)return;
+    if(v.pedidoOrigen&&!hdrLeft.querySelector('.pf-ped-origin')){
+      hdrLeft.insertAdjacentHTML('beforeend',`<span class="folio-tag pf-ped-origin" style="font-size:10px">Pedido: ${esc(v.pedidoOrigen)}</span>`);
+    }
+    if(v.numOC&&!hdrLeft.querySelector('.pf-oc-badge')){
+      hdrLeft.insertAdjacentHTML('beforeend',`<span class="pf-oc-badge">OC ${esc(v.numOC)}</span>`);
+    }
+  });
+}
+
+function wrap(name,fn){
+  const orig=window[name];
+  if(typeof orig!=='function')return;
+  if(orig.__pfWrapped)return;
+  const w=function(){const r=orig.apply(this,arguments);try{fn();}catch(e){console.warn('pf '+name,e);}return r;};
+  w.__pfWrapped=true;
+  window[name]=w;
+}
+
+/* Bloquear Convertir en OT si ya hay pedido (y viceversa lo cubre estado Convertida) */
+const _cv=window.cotAVenta;
+if(typeof _cv==='function'&&!_cv.__pfGuard){
+  const guarded=function(folio){
+    const c=(DB.cotizaciones||[]).find(x=>x.folio===folio);
+    if(c&&(c.pfFolio||existingPedido(folio))){
+      toast('Esta cotización ya fue convertida en el pedido '+(c.pfFolio||existingPedido(folio).folio),'warn');
+      return;
+    }
+    return _cv.apply(this,arguments);
+  };
+  guarded.__pfGuard=true;
+  window.cotAVenta=guarded;
+}
+
+/* Stock del pedido: se descuenta UNA vez, al pasar a Retirado (flag stockDescontado) */
+function descontarStockPedido(p){
+  if(!p||p.estado!=='Retirado'||p.stockDescontado)return 0;
+  let n=0;const warns=[];
+  (p.items||[]).forEach(it=>{
+    if(it.libre||!it.pid)return;
+    const pr=(DB.inventario||[]).find(x=>x.id===it.pid);
+    if(!pr||pr.categoria==='Mano de obra')return;
+    const q=+it.qty||0;if(!q)return;
+    pr.stock=Math.max(0,(+pr.stock||0)-q);
+    if(!pr.histStock)pr.histStock=[];
+    pr.histStock.push({tipo:'salida',qty:q,motivo:'Pedido '+p.folio+' retirado',fecha:(typeof today==='function'?today():''),creado:new Date().toISOString()});
+    if(pr.smin>0&&pr.stock<=pr.smin)warns.push(pr.nombre+': stock bajo ('+pr.stock+')');
+    n++;
+  });
+  p.stockDescontado=true;
+  p.stockDescontadoEn=new Date().toISOString();
+  if(warns.length)setTimeout(()=>{try{toast('⚠ '+warns.slice(0,2).join(' · '),'warn');}catch(e){}},500);
+  return n;
+}
+window.pfDescontarStockPedido=descontarStockPedido;
+function retiroWatch(name,getFolio){
+  const orig=window[name];
+  if(typeof orig!=='function'||orig.__pfStock)return;
+  const w=function(){
+    const f=getFolio.apply(this,arguments);
+    const p=f&&(DB.pedidos||[]).find(x=>x.folio===f);
+    const prev=p&&p.estado;
+    const r=orig.apply(this,arguments);
+    try{
+      const q=f&&(DB.pedidos||[]).find(x=>x.folio===f);
+      if(q&&prev!=='Retirado'&&q.estado==='Retirado'&&descontarStockPedido(q)){save();try{renderInventario&&renderInventario();}catch(e){}try{window.tsx2InvPaint&&window.tsx2InvPaint();}catch(e){}}
+      else if(q&&prev!=='Retirado'&&q.estado==='Retirado'&&!q.stockDescontado){q.stockDescontado=true;save();}
+    }catch(e){console.warn('pf stock',e);}
+    return r;
+  };
+  w.__pfStock=true;window[name]=w;
+}
+
+/* Registrar venta desde un pedido con OC: precarga la OC y la lleva a la venta/crédito */
+function pedVentaHooks(){
+  const pav=window.pedidoAVenta;
+  if(typeof pav==='function'&&!pav.__pfOC){
+    const w=function(folio){
+      const r=pav.apply(this,arguments);
+      try{
+        const p=(DB.pedidos||[]).find(x=>x.folio===folio);
+        if(p&&p.numOC&&$id('modal-fpago-ot')?.style.display==='flex'){
+          const oc=$id('fpago-ot-oc'),wr=$id('fpago-ot-oc-wrap'),sel=$id('fpago-ot-sel');
+          if(oc)oc.value=p.numOC;if(wr)wr.style.display='block';
+          if(sel){sel.value='Crédito';try{onFpagoOTChange();}catch(e){}}
+        }
+      }catch(e){console.warn('pf oc',e);}
+      return r;
+    };
+    w.__pfOC=true;window.pedidoAVenta=w;
+  }
+  const cf=window.confirmarFpagoOT;
+  if(typeof cf==='function'&&!cf.__pfOC){
+    const w=function(){
+      let f=null;try{f=(typeof _fpagoOTFolio==='string'&&_fpagoOTFolio.startsWith('ped:'))?_fpagoOTFolio.slice(4):null;}catch(e){}
+      const antes=new Set((DB.ventas||[]).map(v=>v.folio));
+      const r=cf.apply(this,arguments);
+      try{
+        const p=f&&(DB.pedidos||[]).find(x=>x.folio===f);
+        const v=p&&(DB.ventas||[]).find(x=>!antes.has(x.folio)&&x.pedidoOrigen===f);
+        if(p&&v){
+          if(!v.numOC&&p.numOC)v.numOC=p.numOC;
+          if(p.ocFecha)v.ocFecha=p.ocFecha;
+          if(!v.cotOrigen&&p.cotizacionOrigen)v.cotOrigen=p.cotizacionOrigen;
+          if(p.ocAdj&&!v.ocAdj){v.ocAdj=p.ocAdj;v.ocAdjNom=p.ocAdjNom||'';}
+          p.ventaFolio=v.folio;
+          const cr=(DB.creditos||[]).find(x=>x.ventaFolio===v.folio);
+          if(cr&&v.numOC&&!/OC:/.test(cr.desc||''))cr.desc=(cr.desc||'')+' · OC: '+v.numOC;
+          const cot=p.cotizacionOrigen&&(DB.cotizaciones||[]).find(x=>x.folio===p.cotizacionOrigen);
+          if(cot&&!cot.ventaFolio)cot.ventaFolio=v.folio;
+          save();try{renderPedidos();renderVentas();}catch(e){}
+        }
+      }catch(e){console.warn('pf venta oc',e);}
+      return r;
+    };
+    w.__pfOC=true;window.confirmarFpagoOT=w;
+  }
+}
+
+window.pfCotAbrir=open;
+window.pfCotCerrar=close;
+window.pfCotConfirmar=confirmar;
+
+function boot(){
+  ensureUI();
+  pedVentaHooks();
+  retiroWatch('actualizarEstadoPed',f=>f);
+  retiroWatch('confirmarFpagoOT',()=>{try{return (typeof _fpagoOTFolio==='string'&&_fpagoOTFolio.startsWith('ped:'))?_fpagoOTFolio.slice(4):null;}catch(e){return null;}});
+  wrap('renderCots',enhanceCots);
+  wrap('renderPedidos',enhancePedidos);
+  wrap('renderVentas',enhanceVentas);
+  try{if(typeof renderCots==='function'&&$id('lista-cots'))enhanceCots();}catch(e){}
+  try{if(typeof renderPedidos==='function'&&$id('lista-pedidos'))enhancePedidos();}catch(e){}
+  try{if(typeof renderVentas==='function'&&$id('lista-ventas'))enhanceVentas();}catch(e){}
+}
+
+if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',boot);
+else boot();
+})();
+</script>
+<!-- ══ V38 PEDIDO END ══ -->
+<!-- ══ V38 COT DRAWER START ══ -->
+<style>
+/* TallerSys — Cotizaciones con el mismo cajón lateral que las OT.
+   Reutiliza .pv-panel / .pv-scrim / .pv-p-* de la capa premium (v35).
+   No toca plantillas de impresión ni la paleta v37. */
+
+/* En pantalla, el detalle ya no se expande en la lista: vive en el cajón. */
+@media screen{
+  #lista-cots .exp-body{display:none!important}
+  #sec-cotizaciones #lista-cots .exp-hdr,
+  #sec-cotizaciones #lista-cots [onclick^="toggle('c-"]{cursor:pointer}
+  #lista-cots .exp-row.pv-cot-open{
+    box-shadow:0 0 0 2px rgba(var(--brand-rgb),.45),var(--shadow-md);
+    border-color:rgba(var(--brand-rgb),.4);
+  }
+}
+
+#pv-cot-scrim.pv-scrim{z-index:448}
+#pv-cotpanel.pv-panel{z-index:455}
+
+#pv-cotpanel .pv-cot-lock{
+  font-size:12px;color:var(--text2);
+  background:var(--surface2);border:1px solid var(--border);
+  border-radius:12px;padding:9px 12px;
+}
+#pv-cotpanel .pv-cot-add{
+  display:flex;gap:6px;align-items:center;flex-wrap:wrap;
+  margin-top:10px;padding:8px 10px;
+  background:var(--surface2);border:1px solid var(--border);
+  border-radius:12px;
+}
+#pv-cotpanel .pv-cot-add input{
+  padding:5px 8px;border:1px solid var(--border);border-radius:6px;
+  font-size:12px;background:var(--bg);color:var(--text);font:inherit;
+}
+#pv-cotpanel .tw{margin:0;overflow:auto;border:1px solid var(--border);border-radius:12px}
+#pv-cotpanel .tw table{margin:0}
+#pv-cotpanel .tw input[type=number]{
+  padding:3px 6px;border:1px solid var(--border);border-radius:4px;
+  font-size:12px;background:var(--bg);color:var(--text);
+}
+#pv-cotpanel .pv-p-foot .btn{white-space:nowrap}
+@media (max-width:768px){
+  #pv-cotpanel .pv-p-foot .pf-cot-btn{flex:1 1 100%!important;white-space:normal}
+}
+
+/* indicadores de cotizaciones: 4 columnas con los estilos de Órdenes */
+.pv-cotstats{grid-template-columns:repeat(4,minmax(0,1fr))}
+.pv-cotstats .pv-ostat b{font-size:16px}
+.pv-cotstats .pv-ostat[data-v]:hover{border-color:rgba(var(--brand-rgb),.4)}
+.pv-f .pv-cot-amt{font-family:'JetBrains Mono',monospace;font-size:10.5px}
+@media (max-width:768px){.pv-cotstats .pv-ostat{flex:0 0 70%}}
+</style>
+<script>
+/* TallerSys — lista compacta de cotizaciones + cajón lateral (mismo .pv-panel que las OT).
+   Capa aislada v38-cot. No reescribe renderCots: intercepta el clic, oculta el exp-body
+   y pinta el detalle en #pv-cotpanel. Conserva PDF, WhatsApp, estados, edición, convertir
+   en OT / Pedido de Fabricación y Eliminar. */
+(function(){
+'use strict';
+if(window.__cotDrawerPatch)return;
+window.__cotDrawerPatch=true;
+
+const d=document;
+const $id=id=>d.getElementById(id);
+const H=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>{
+  try{if(typeof fmt==='function')return fmt(+n||0);}catch(e){}
+  return '$'+Math.round(+n||0).toLocaleString('es-CL');
+};
+const fCorta=f=>{
+  if(!f)return '—';
+  const [y,m,dd]=String(f).slice(0,10).split('-');
+  const M=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  if(!y||!m||!dd)return H(f);
+  return (+dd)+' '+M[(+m)-1]+' ' +y;
+};
+const stCls=s=>{try{return statusClass(s);}catch(e){return '';}};
+const cots=()=>{try{return (typeof DB!=='undefined'&&DB&&DB.cotizaciones)||[];}catch(e){return [];}};
+const findCot=f=>cots().find(x=>x.folio===f);
+const isLocked=c=>!!c&&(c.estado==='Convertida'||c.estado==='Aceptada');
+const canToPedido=c=>!!(c&&c.estado==='Aceptada'&&!c.otFolio&&!c.pfFolio&&typeof window.pfCotAbrir==='function');
+const itemTot=it=>{
+  const dto=+it.dto||0;
+  const sub=Math.round((+it.qty||0)*(+it.pu||0)*(1-dto/100));
+  const iva=it.iva?Math.round(sub*0.19):0;
+  return sub+iva;
+};
+const telOf=c=>{
+  try{
+    if(c.tel)return c.tel;
+    const cl=c.clienteId&&DB.clientes?DB.clientes.find(x=>x.id===c.clienteId):null;
+    return (cl&&(cl.contactoTel||cl.tel))||'';
+  }catch(e){return c.tel||'';}
+};
+const venceDe=c=>{
+  try{if(typeof cotVenceEn==='function')return cotVenceEn(c);}catch(e){}
+  return c.validoHasta||'';
+};
+const anyModal=()=>{
+  if([...d.querySelectorAll('.modal-overlay')].some(e=>getComputedStyle(e).display!=='none'))return true;
+  const vis=id=>{const e=$id(id);if(!e)return false;if(e.classList.contains('on'))return true;const s=e.style&&e.style.display;return s&&s!=='none'&&s!=='';};
+  return vis('cot-tipo-modal')||vis('modal-print')||vis('modal-wa')||vis('modal-edit-cot')||vis('nv-modal')||vis('pf-cot-panel')||vis('tsx-pal');
+};
+
+const scrim=d.createElement('div');
+scrim.id='pv-cot-scrim';
+scrim.className='pv-scrim no-print';
+const panel=d.createElement('aside');
+panel.id='pv-cotpanel';
+panel.className='pv-panel no-print';
+panel.setAttribute('role','dialog');
+panel.setAttribute('aria-modal','true');
+panel.setAttribute('aria-hidden','true');
+panel.setAttribute('aria-label','Detalle de la cotización');
+(d.body||d.documentElement).appendChild(scrim);
+(d.body||d.documentElement).appendChild(panel);
+
+let curFolio=null,lastFocus=null;
+
+function panelHTML(c){
+  const locked=isLocked(c);
+  const tel=telOf(c);
+  const f=H(c.folio);
+  const est=c.estado||'Pendiente';
+  const nItems=(c.items||[]).length;
+  const zonas=(c.zonasVehiculo||[]).map(z=>'<span class="pv-zona">'+H(z.codigo||z)+'</span>').join('');
+  const vehNom=[c.marca,c.modelo].filter(Boolean).join(' ');
+  const hasVeh=!!(c.patente||vehNom||zonas);
+  const vence=venceDe(c);
+  const rows=(c.items||[]).map((it,ix)=>{
+    const dto=+it.dto||0;
+    const tot=itemTot(it);
+    if(locked){
+      return '<tr>'+
+        '<td style="font-weight:500">'+H(it.nombre)+'</td>'+
+        '<td>'+H(it.qty)+(it.unidad?' '+H(it.unidad):'')+'</td>'+
+        '<td style="font-family:\'JetBrains Mono\',monospace">'+money(it.pu)+'</td>'+
+        '<td style="text-align:center">'+(dto?dto+'%':'—')+'</td>'+
+        '<td class="tr" style="font-family:\'JetBrains Mono\',monospace;font-weight:600">'+money(tot)+'</td>'+
+      '</tr>';
+    }
+    return '<tr>'+
+      '<td style="font-weight:500">'+H(it.nombre)+'</td>'+
+      '<td><input type="number" value="'+H(it.qty)+'" min="0.01" step="0.01" style="width:60px" '+
+        'onchange="editItemInline(\'cot\',\''+f+'\','+ix+',\'qty\',parseFloat(this.value)||1)"></td>'+
+      '<td><input type="number" value="'+H(it.pu)+'" min="0" style="width:80px;font-family:\'JetBrains Mono\',monospace" '+
+        'onchange="editItemInline(\'cot\',\''+f+'\','+ix+',\'pu\',parseFloat(this.value)||0)"></td>'+
+      '<td><input type="number" value="'+(dto||'')+'" min="0" max="100" placeholder="0" style="width:50px;text-align:center'+(dto>0?';border-color:var(--accent2)':'')+'" '+
+        'onchange="editItemInline(\'cot\',\''+f+'\','+ix+',\'dto\',parseFloat(this.value)||0)"></td>'+
+      '<td class="tr" style="font-family:\'JetBrains Mono\',monospace;font-weight:600">'+money(tot)+'</td>'+
+      '<td><button type="button" style="background:none;border:none;cursor:pointer;color:var(--red);font-size:14px" '+
+        'onclick="editItemInline(\'cot\',\''+f+'\','+ix+',\'del\',null)">✕</button></td>'+
+    '</tr>';
+  }).join('')||'<tr><td colspan="6" class="pv-empty" style="border:0">Sin ítems cargados</td></tr>';
+
+  const add=locked?'':
+    '<div class="pv-cot-add">'+
+      '<input id="add-item-nom-cot-'+f+'" placeholder="Descripción del ítem" style="flex:1;min-width:120px">'+
+      '<input id="add-item-qty-cot-'+f+'" type="number" value="1" min="0.01" placeholder="Cant." style="width:60px">'+
+      '<input id="add-item-pu-cot-'+f+'" type="number" placeholder="Precio" min="0" style="width:90px">'+
+      '<button type="button" class="btn btn-xs btn-primary" data-act="additem">+ Agregar</button>'+
+    '</div>';
+
+  const chips=
+    '<span class="status '+stCls(est)+' pv-keep">'+H(est)+'</span>'+
+    (locked?'<span class="badge pv-keep" title="Bloqueada para edición">🔒</span>':'')+
+    (c.patente?'<span class="badge b-orange pv-keep">'+H(c.patente)+'</span>':'')+
+    (c.otFolio?'<span class="folio-tag pv-keep">→ '+H(c.otFolio)+'</span>':'')+
+    (c.pfFolio?'<span class="folio-tag pf-folio-tag pv-keep">→ '+H(c.pfFolio)+'</span>':'')+
+    (c.ventaFolio&&c.pfFolio?'<span class="folio-tag pf-vt-tag pv-keep" style="font-size:10px">Venta '+H(c.ventaFolio)+'</span>':'');
+
+  let foot='';
+  foot+='<button type="button" class="btn btn-sm" data-act="pdf">🖨 PDF</button>';
+  if(!locked)foot+='<button type="button" class="btn btn-sm" data-act="editar">✎ Editar</button>';
+  if(tel||c.clienteNombre)foot+='<button type="button" class="btn btn-sm btn-green" data-act="wa">💬 WhatsApp</button>';
+  if(est==='Pendiente'){
+    foot+='<button type="button" class="btn btn-sm btn-green" data-act="aceptar">✓ Aceptada</button>';
+    foot+='<button type="button" class="btn btn-sm btn-red" data-act="rechazar">✕ Rechazada</button>';
+    foot+='<button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;border-color:#25D366" data-act="recordar">🔔 Recordar por WhatsApp</button>';
+  }
+  if(est==='Vencida'){
+    foot+='<span style="font-size:11px;color:#8A4B08;align-self:center">⏳ Vencida automáticamente'+(c.vencidaAuto?' el '+H(c.vencidaAuto):'')+'</span>';
+    foot+='<button type="button" class="btn btn-sm btn-primary" data-act="reactivar">↺ Reactivar</button>';
+  }
+  if(est!=='Convertida'&&est!=='Rechazada'&&est!=='Vencida'){
+    foot+='<button type="button" class="btn btn-sm btn-primary" data-act="aot">→ Convertir en OT</button>';
+  }
+  if(canToPedido(c)){
+    foot+='<button type="button" class="btn btn-sm btn-primary pf-cot-btn" data-act="apedido">🏭 Convertir en Pedido de Fabricación</button>';
+  }
+  foot+='<button type="button" class="btn btn-sm btn-red" data-act="eliminar">🗑 Eliminar</button>';
+
+  return '<div class="pv-p-glow"></div>'+
+    '<div class="pv-p-head"><div>'+
+      '<span class="pv-p-folio">'+f+' · '+fCorta(c.fecha||c.creado)+'</span>'+
+      '<h2>'+H(c.clienteNombre||'—')+'</h2>'+
+      '<div class="pv-p-chips">'+chips+'</div>'+
+    '</div>'+
+    '<button type="button" class="pv-p-x" data-act="close" aria-label="Cerrar">✕</button></div>'+
+    '<div class="pv-p-body">'+
+      (hasVeh?('<div class="pv-veh"><span class="vi">🚚</span><div><b>'+H(vehNom||'Vehículo')+'</b><small>'+(zonas||'Sin zona')+'</small></div>'+(c.patente?'<span class="pv-plate">'+H(c.patente)+'</span>':'')+'</div>'):'')+
+      '<div class="pv-sec pv-kv">'+
+        '<div><small>RUT</small><b>'+H(c.clienteRut||'—')+'</b></div>'+
+        '<div><small>Teléfono</small><b>'+(tel?H(tel):'—')+'</b></div>'+
+        '<div><small>Fecha</small><b>'+fCorta(c.fecha||c.creado)+'</b></div>'+
+        '<div><small>Validez</small><b>'+(vence?fCorta(vence):(c.validezDias?H(c.validezDias)+' días':'—'))+'</b></div>'+
+        '<div><small>Ítems</small><b>'+nItems+' ítem'+(nItems!==1?'s':'')+'</b></div>'+
+        (c.descuento?'<div><small>Descuento</small><b>'+money(c.descuento)+'</b></div>':'')+
+      '</div>'+
+      (locked?('<div class="pv-sec"><div class="pv-cot-lock">🔒 Cotización '+H(est.toLowerCase())+' — bloqueada para edición'+(c.pfFolio?' · Pedido '+H(c.pfFolio):'')+(c.ventaFolio?' · Venta '+H(c.ventaFolio):'')+(c.otFolio?' · OT '+H(c.otFolio):'')+'</div></div>'):'')+
+      '<div class="pv-sec"><h4>Ítems</h4><div class="tw"><table><thead><tr>'+
+        '<th>Producto</th><th>Cant.</th><th>P.Unit.</th><th>Dto %</th><th class="tr">Subtotal</th>'+(locked?'':'<th></th>')+
+      '</tr></thead><tbody>'+rows+'</tbody></table></div>'+add+'</div>'+
+      (c.obs?('<div class="pv-sec"><h4>Observaciones</h4><div class="pv-note">'+H(c.obs)+'</div></div>'):'')+
+      '<div class="pv-total"><small>Total cotización</small><b>'+money(c.total)+'</b></div>'+
+    '</div>'+
+    '<div class="pv-p-foot">'+foot+'</div>';
+}
+
+function markRow(folio){
+  d.querySelectorAll('#lista-cots .exp-row.pv-cot-open').forEach(el=>el.classList.remove('pv-cot-open'));
+  if(!folio)return;
+  const body=$id('c-'+folio);
+  const row=body&&body.closest('.exp-row');
+  if(row)row.classList.add('pv-cot-open');
+}
+
+function stripHiddenIds(){
+  d.querySelectorAll('#lista-cots .exp-body input[id^="add-item-"]').forEach(el=>el.removeAttribute('id'));
+}
+
+function unlockBody(){
+  const ot=$id('pv-otpanel');
+  if(!(ot&&ot.classList.contains('on')))d.body.classList.remove('pv-panel-on');
+}
+
+function cotOpen(folio){
+  const c=findCot(folio);if(!c)return false;
+  try{if(typeof pvOtClose==='function')pvOtClose();}catch(e){}
+  const wasOpen=panel.classList.contains('on');
+  curFolio=folio;
+  panel.innerHTML=panelHTML(c);
+  panel.scrollTop=0;
+  const body=panel.querySelector('.pv-p-body');
+  if(body)body.scrollTop=0;
+  if(!wasOpen){
+    lastFocus=d.activeElement;
+    requestAnimationFrame(()=>{
+      panel.classList.add('on');
+      scrim.classList.add('on');
+      d.body.classList.add('pv-panel-on');
+    });
+  }
+  panel.setAttribute('aria-hidden','false');
+  markRow(folio);
+  setTimeout(()=>{try{panel.querySelector('.pv-p-x').focus({preventScroll:true});}catch(e){}},50);
+  return true;
+}
+
+function cotClose(){
+  if(!panel.classList.contains('on'))return;
+  panel.classList.remove('on');
+  scrim.classList.remove('on');
+  panel.setAttribute('aria-hidden','true');
+  curFolio=null;
+  markRow(null);
+  unlockBody();
+  try{lastFocus&&lastFocus.focus&&lastFocus.focus({preventScroll:true});}catch(e){}
+}
+
+function afterRender(){
+  stripHiddenIds();
+  try{cotStats();}catch(e){console.warn('cot drawer stats',e);}
+  if(!curFolio||!panel.classList.contains('on')){markRow(null);return;}
+  if(!findCot(curFolio)||!$id('c-'+curFolio)){cotClose();return;}
+  cotOpen(curFolio);
+}
+
+
+/* ---- indicadores y filtros rápidos por estado (estilos de Órdenes: .pv-otstats/.pv-ostat/.pv-otchips/.pv-f) ---- */
+const EST=[['','Todas'],['Pendiente','Pendiente'],['Aceptada','Aceptada'],['Convertida','Convertida'],['Vencida','Vencida'],['Rechazada','Rechazada']];
+const COL={'Pendiente':'#F5B544','Aceptada':'#3DD68C','Convertida':'#5ED3C7','Vencida':'#FF6B70','Rechazada':'#8B93A7'};
+const porConvertir=c=>c.estado==='Aceptada'&&!c.otFolio&&!c.pfFolio;
+function cotStats(){
+  const sel=$id('s-cot-est'),sbar=sel&&sel.closest('.sbar');if(!sbar)return;
+  const L=cots(),sum=a=>a.reduce((s,c)=>s+(+c.total||0),0);
+  const by=k=>L.filter(c=>c.estado===k);
+  const pend=by('Pendiente'),pc=L.filter(porConvertir);
+  const ganadas=L.filter(c=>c.estado==='Aceptada'||c.estado==='Convertida').length;
+  const resueltas=ganadas+by('Rechazada').length+by('Vencida').length;
+  const tasa=resueltas?Math.round(ganadas*100/resueltas):0;
+  const kpi=(ico,cls,lbl,val,extra)=>'<div class="pv-ostat"'+(extra||'')+'><span class="pv-chip '+cls+'">'+ico+'</span><div><small>'+lbl+'</small><b>'+val+'</b></div></div>';
+  const sh=
+    kpi('⏳','pv-c-amber','Pendientes',pend.length+' · '+money(sum(pend)),' data-v="Pendiente" style="cursor:pointer"')+
+    kpi('🏭','pv-c-teal','Por convertir',pc.length+' · '+money(sum(pc)),' data-v="Aceptada" style="cursor:pointer" title="Aceptadas sin OT ni pedido"')+
+    kpi('✓','pv-c-green','Tasa de aceptación',tasa+'%',' title="Aceptadas+Convertidas / resueltas ('+resueltas+')"')+
+    kpi('📝','pv-c-purple','Total cotizaciones',L.length+' · '+money(sum(L)));
+  let w=$id('pv-cotstats');
+  if(!w){w=d.createElement('div');w.id='pv-cotstats';w.className='pv-otstats pv-cotstats';sbar.before(w);
+    w.addEventListener('click',e=>{const k=e.target.closest('[data-v]');if(!k)return;sel.value=k.dataset.v;sel.dispatchEvent(new Event('change',{bubbles:true}));});}
+  if(w.innerHTML!==sh)w.innerHTML=sh;
+  const ch=EST.map(([v,l])=>{const a=v?by(v):L;return '<button type="button" class="pv-f" data-v="'+H(v)+'" aria-pressed="'+(sel.value===v)+'">'+(COL[v]?'<i style="background:'+COL[v]+'"></i>':'')+H(l)+'<span class="n">'+a.length+'</span><span class="n pv-cot-amt">'+money(sum(a))+'</span></button>';}).join('');
+  let c=$id('pv-cotchips');
+  if(!c){c=d.createElement('div');c.id='pv-cotchips';c.className='pv-otchips';c.setAttribute('role','group');c.setAttribute('aria-label','Filtrar cotizaciones por estado');sbar.before(c);
+    c.addEventListener('click',e=>{const b=e.target.closest('.pv-f');if(!b)return;sel.value=b.dataset.v;sel.dispatchEvent(new Event('change',{bubbles:true}));});}
+  if(c.innerHTML!==ch)c.innerHTML=ch;
+}
+window.pvCotStats=cotStats;
+
+function call(fn,...x){
+  try{if(typeof window[fn]==='function')return window[fn](...x);}
+  catch(err){console.warn('cot drawer',fn,err);}
+}
+
+scrim.addEventListener('click',cotClose);
+panel.addEventListener('click',e=>{
+  const b=e.target.closest('[data-act]');
+  if(!b)return;
+  const f=curFolio,a=b.dataset.act;
+  if(!f&&a!=='close')return;
+  if(a==='close')cotClose();
+  else if(a==='pdf')call('imprimirCot',f);
+  else if(a==='editar')call('abrirEditCot',f);
+  else if(a==='wa')call('waCot',f);
+  else if(a==='aceptar')call('estadoCot',f,'Aceptada');
+  else if(a==='rechazar')call('estadoCot',f,'Rechazada');
+  else if(a==='recordar')call('cotRecordarWA',f);
+  else if(a==='reactivar')call('cotReactivar',f);
+  else if(a==='aot')call('cotAVenta',f);
+  else if(a==='apedido')call('pfCotAbrir',f);
+  else if(a==='eliminar')call('eliminarCot',f);
+  else if(a==='additem')call('addItemInline','cot',f);
+});
+
+d.addEventListener('click',e=>{
+  const t=e.target;
+  if(!t.closest||!t.closest('#lista-cots'))return;
+  if(t.closest('button,select,option,input,textarea,a,label,[onclick*="stopPropagation"]'))return;
+  const h=t.closest('[onclick^="toggle(\'c-"]');
+  if(!h)return;
+  const m=/toggle\('c-([^']+)'\)/.exec(h.getAttribute('onclick'));
+  if(m&&cotOpen(m[1])){e.stopPropagation();e.preventDefault();}
+},true);
+
+addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&panel.classList.contains('on')&&!anyModal()){
+    e.preventDefault();
+    cotClose();
+  }
+},true);
+
+function wrapRender(){
+  const orig=window.renderCots;
+  if(typeof orig!=='function'||orig.__cotDrawerWrapped)return;
+  const w=function(){
+    const r=orig.apply(this,arguments);
+    try{afterRender();}catch(err){console.warn('cot drawer render',err);}
+    return r;
+  };
+  w.__cotDrawerWrapped=true;
+  window.renderCots=w;
+}
+
+function wrapOtOpen(){
+  const orig=window.pvOtOpen;
+  if(typeof orig!=='function'||orig.__cotDrawerWrapped)return;
+  const w=function(){
+    try{cotClose();}catch(e){}
+    return orig.apply(this,arguments);
+  };
+  w.__cotDrawerWrapped=true;
+  window.pvOtOpen=w;
+}
+
+window.pvCotOpen=cotOpen;
+window.pvCotClose=cotClose;
+
+function boot(){
+  wrapRender();
+  wrapOtOpen();
+  try{if(typeof renderCots==='function'&&$id('lista-cots'))afterRender();}catch(e){}
+}
+if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',boot);
+else boot();
+})();
+</script>
+<!-- ══ V38 COT DRAWER END ══ -->
 </body>
 </html>
